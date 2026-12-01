@@ -19,6 +19,10 @@ Clean up shape keys after using **Mesh Data Transfer** from a character body to 
 - Select which finger and side (Left / Right) you want to keep
 - In Edit Mode with vertices selected, removes all other finger weights from those verts
 - Auto-scans to confirm the target vertex group exists before making any changes
+
+### Render Alerts
+- Plays a notification sound when rendering completes
+- Accessible from both **Aconite → Render Alerts** and **Properties → Render → Render Notifications**
   
 <img width="220" height="409" alt="Screenshot 2026-04-01 164051" src="https://github.com/user-attachments/assets/b485d7b5-07f9-40b5-b27a-eafc480f5378" />
 
@@ -29,7 +33,7 @@ Clean up shape keys after using **Mesh Data Transfer** from a character body to 
 1. Download `aconite_cleaner.py`
 2. In Blender, go to **Edit → Preferences → Add-ons → Install**
 3. Select the downloaded `.py` file
-4. Enable the addon by ticking the checkbox next to **"Aconite's Cleaner"**
+4. Enable the addon by ticking the checkbox next to **"Aconite's Blender Tools"**
 5. Open the N-panel in the 3D Viewport (`N` key) and look for the **Aconite** tab
 
 **Blender version:** 3.0.0 and above
@@ -63,8 +67,9 @@ Useful when painting weights on gloves or sleeve cuffs that only need one finger
 | Panel | Location |
 |---|---|
 | Shape Key Cleaner | Aconite → Shape Key Cleaner |
-| Model Cleaner | Aconite → Model Cleaner |
+| Model & Bone Cleaner | Aconite → Model & Bone Cleaner |
 | Finger Weight Cleaner | Aconite → Finger Weight Cleaner |
+| Render Alerts | Aconite → Render Alerts / Properties → Render |
 
 ---
 
