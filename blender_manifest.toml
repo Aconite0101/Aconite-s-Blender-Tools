@@ -1,0 +1,28 @@
+schema_version = "1.0.0"
+
+id = "aconite_blender_tools"
+version = "2.0.0"
+name = "Aconite's Blender Tools"
+tagline = "Shape key, unused bone, finger weight cleanup & render alerts"
+maintainer = "Aconite0101"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:MIT",
+]
+
+tags = [
+  "Rigging",
+  "Mesh",
+]
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  ".git/",
+  ".github/",
+  "dist/",
+  "aconite_cleaner.py",
+]

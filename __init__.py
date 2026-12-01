@@ -1,0 +1,517 @@
+import os
+import bpy
+from bpy.app.handlers import persistent
+
+try:
+    import winsound
+except ImportError:
+    winsound = None
+
+
+# ==========================================
+# 1. Helpers
+# ==========================================
+FINGERS = ("thumb", "index", "middle", "ring", "little")
+SIDE_INDICATORS = {
+    ".L": (".l", "_l", "l_", "left", "-l"),
+    ".R": (".r", "_r", "r_", "right", "-r"),
+}
+
+
+def get_keep_keywords(props):
+    """Return normalized lowercase keywords for shape key preservation."""
+    keywords = []
+    if props.keep_breast:
+        keywords.append("breast")
+    if props.keep_nipple:
+        keywords.append("nipple")
+    if props.keep_corset:
+        keywords.append("corset")
+
+    if props.extra_keywords:
+        for raw in props.extra_keywords.split(","):
+            kw = raw.strip().lower()
+            if kw and kw not in keywords:
+                keywords.append(kw)
+    return keywords
+
+
+def should_keep_shape_key(key_name, keywords):
+    """Return True if a shape key should be preserved."""
+    if key_name == "Basis":
+        return True
+    name_lower = key_name.lower()
+    return any(kw in name_lower for kw in keywords)
+
+
+def count_shape_key_preview(obj, keywords):
+    """Return (keep_count, remove_count) for a mesh object's shape keys."""
+    if not obj or obj.type != 'MESH' or obj.data.shape_keys is None:
+        return 0, 0
+    keep_count = 0
+    remove_count = 0
+    for kb in obj.data.shape_keys.key_blocks:
+        if should_keep_shape_key(kb.name, keywords):
+            keep_count += 1
+        else:
+            remove_count += 1
+    return keep_count, remove_count
+
+
+def find_armature_from_meshes(meshes):
+    """Find the first valid Armature modifier target from a list of mesh objects."""
+    for mesh in meshes:
+        for mod in mesh.modifiers:
+            if mod.type == 'ARMATURE' and mod.object and mod.object.type == 'ARMATURE':
+                return mod.object
+    return None
+
+
+def find_matching_finger_groups(obj, finger, side):
+    """Return vertex group names matching the selected finger and side."""
+    if not obj or obj.type != 'MESH':
+        return []
+    finger_lower = finger.lower()
+    indicators = SIDE_INDICATORS.get(side, ())
+    matches = []
+    for vg in obj.vertex_groups:
+        vg_lower = vg.name.lower()
+        if finger_lower in vg_lower and any(ind in vg_lower for ind in indicators):
+            matches.append(vg.name)
+    return matches
+
+
+def play_notification_sound():
+    """Play the Windows notification sound asynchronously without opening a media window."""
+    sound_path = r"C:\Windows\Media\notify.wav"
+    if not os.path.exists(sound_path):
+        return False
+    if winsound is not None:
+        winsound.PlaySound(sound_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+    else:
+        os.startfile(sound_path)
+    return True
+
+
+@persistent
+def on_render_complete(scene, *args):
+    """Play notification sound when a render finishes if enabled."""
+    props = getattr(scene, "aconite_cleaner", None)
+    if props and props.render_notify_enabled:
+        play_notification_sound()
+
+
+# ==========================================
+# 2. Properties
+# ==========================================
+class AconiteCleanerProperties(bpy.types.PropertyGroup):
+    # Shape Key Cleaner
+    keep_breast: bpy.props.BoolProperty(
+        name="Breast",
+        description="Keep shape keys containing 'breast'",
+        default=True,
+    )
+    keep_nipple: bpy.props.BoolProperty(
+        name="Nipple",
+        description="Keep shape keys containing 'nipple'",
+        default=False,
+    )
+    keep_corset: bpy.props.BoolProperty(
+        name="Corset",
+        description="Keep shape keys containing 'corset'",
+        default=False,
+    )
+    extra_keywords: bpy.props.StringProperty(
+        name="Extra",
+        description="Comma-separated keywords to keep (case-insensitive, e.g. body, hip, small)",
+        default="",
+    )
+
+    # Finger Weight Cleaner
+    finger_enum: bpy.props.EnumProperty(
+        name="Finger",
+        description="Select the finger whose weights you want to keep",
+        items=[
+            ('Thumb', "Thumb", "Thumb (โป้ง)"),
+            ('Index', "Index", "Index (ชี้)"),
+            ('Middle', "Middle", "Middle (กลาง)"),
+            ('Ring', "Ring", "Ring (นาง)"),
+            ('Little', "Little", "Little (ก้อย)"),
+        ],
+        default='Index',
+    )
+    side_enum: bpy.props.EnumProperty(
+        name="Side",
+        description="Select Left or Right side",
+        items=[
+            ('.L', "Left (.L)", "Left side"),
+            ('.R', "Right (.R)", "Right side"),
+        ],
+        default='.L',
+    )
+
+    # Render Notifier
+    render_notify_enabled: bpy.props.BoolProperty(
+        name="Sound Alert on Done",
+        description="Play a notification sound when rendering finishes",
+        default=True,
+    )
+
+
+# ==========================================
+# 3. Operators
+# ==========================================
+class OBJECT_OT_clean_shape_keys(bpy.types.Operator):
+    bl_idname = "object.clean_shape_keys"
+    bl_label = "Delete Non-matching Shape Keys"
+    bl_description = "Remove all shape keys except Basis and those matching selected keywords"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        selected_meshes = [obj for obj in context.selected_objects if obj.type == 'MESH']
+        if not selected_meshes:
+            self.report({'WARNING'}, "No mesh objects selected.")
+            return {'CANCELLED'}
+
+        props = context.scene.aconite_cleaner
+        keywords = get_keep_keywords(props)
+        removed_count = 0
+
+        for obj in selected_meshes:
+            if obj.data.shape_keys is None:
+                continue
+
+            key_blocks = obj.data.shape_keys.key_blocks
+            to_remove = [
+                key.name for key in key_blocks
+                if not should_keep_shape_key(key.name, keywords)
+            ]
+
+            for key_name in to_remove:
+                kb = key_blocks.get(key_name)
+                if kb:
+                    obj.shape_key_remove(kb)
+                    removed_count += 1
+
+        self.report({'INFO'}, f"Removed {removed_count} shape key(s).")
+        return {'FINISHED'}
+
+
+class OBJECT_OT_clean_unused_bones(bpy.types.Operator):
+    bl_idname = "object.clean_unused_bones"
+    bl_label = "Clean Unused Bones"
+    bl_description = "Remove zero-weight bones while keeping Breast bones and parent chains"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        selected_meshes = [obj for obj in context.selected_objects if obj.type == 'MESH']
+        if not selected_meshes:
+            self.report({'WARNING'}, "No mesh objects selected.")
+            return {'CANCELLED'}
+
+        armature = find_armature_from_meshes(selected_meshes)
+        if not armature:
+            self.report({'WARNING'}, "No armature found in selected meshes.")
+            return {'CANCELLED'}
+
+        valid_groups = set()
+        for mesh in selected_meshes:
+            for v in mesh.data.vertices:
+                for g in v.groups:
+                    if g.weight > 0:
+                        try:
+                            valid_groups.add(mesh.vertex_groups[g.group].name)
+                        except IndexError:
+                            pass
+
+        bpy.ops.object.mode_set(mode='OBJECT')
+        context.view_layer.objects.active = armature
+        bpy.ops.object.mode_set(mode='EDIT')
+
+        edit_bones = armature.data.edit_bones
+        bones_to_keep = set()
+
+        for bone in edit_bones:
+            if bone.name in valid_groups or "Breast" in bone.name:
+                bones_to_keep.add(bone.name)
+
+        for bone in edit_bones:
+            if bone.name in bones_to_keep:
+                parent = bone.parent
+                while parent:
+                    bones_to_keep.add(parent.name)
+                    parent = parent.parent
+
+        bones_to_remove = [bone.name for bone in edit_bones if bone.name not in bones_to_keep]
+        for bone_name in bones_to_remove:
+            bone = edit_bones.get(bone_name)
+            if bone:
+                edit_bones.remove(bone)
+
+        bpy.ops.object.mode_set(mode='OBJECT')
+        self.report({'INFO'}, f"Removed {len(bones_to_remove)} unused bone(s) safely.")
+        return {'FINISHED'}
+
+
+class OBJECT_OT_clean_finger_weights(bpy.types.Operator):
+    bl_idname = "object.clean_finger_weights"
+    bl_label = "Keep This Finger Only"
+    bl_description = "Remove weights from all other fingers on selected vertices in Edit Mode"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        obj = context.active_object
+        if not obj or obj.type != 'MESH' or obj.mode != 'EDIT':
+            self.report({'WARNING'}, "Please enter Edit Mode and select vertices of the target finger.")
+            return {'CANCELLED'}
+
+        props = context.scene.aconite_cleaner
+        selected_finger = props.finger_enum.lower()
+        selected_side = props.side_enum
+        side_indicators = SIDE_INDICATORS[selected_side]
+
+        target_groups_found = find_matching_finger_groups(obj, props.finger_enum, selected_side)
+        if not target_groups_found:
+            self.report(
+                {'WARNING'},
+                f"No vertex group found for {props.finger_enum} ({selected_side}) on this mesh.",
+            )
+            return {'CANCELLED'}
+
+        bpy.ops.object.mode_set(mode='OBJECT')
+        selected_verts = [v for v in obj.data.vertices if v.select]
+        cleaned_count = 0
+
+        for v in selected_verts:
+            groups_to_remove = []
+            for g in v.groups:
+                vg_name = obj.vertex_groups[g.group].name.lower()
+                if any(f in vg_name for f in FINGERS):
+                    is_target_finger = selected_finger in vg_name
+                    is_target_side = any(ind in vg_name for ind in side_indicators)
+                    if not (is_target_finger and is_target_side):
+                        groups_to_remove.append(g.group)
+
+            for group_index in groups_to_remove:
+                obj.vertex_groups[group_index].remove([v.index])
+                cleaned_count += 1
+
+        bpy.ops.object.mode_set(mode='EDIT')
+
+        keep_names_str = ", ".join(target_groups_found)
+        self.report(
+            {'INFO'},
+            f"Cleaned {cleaned_count} other-finger weight(s). Kept: {keep_names_str}",
+        )
+        return {'FINISHED'}
+
+
+class WM_OT_test_render_sound(bpy.types.Operator):
+    bl_idname = "wm.test_render_sound"
+    bl_label = "Test Sound"
+    bl_description = "Play the render completion notification sound"
+
+    def execute(self, context):
+        if play_notification_sound():
+            self.report({'INFO'}, "Notification sound played.")
+        else:
+            self.report({'WARNING'}, "Notification sound file not found.")
+        return {'FINISHED'}
+
+
+# ==========================================
+# 4. UI Panels
+# ==========================================
+class ACONITE_PT_main_panel(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Aconite'
+    bl_label = "Aconite's Blender Tools"
+
+    def draw(self, context):
+        layout = self.layout
+        obj = context.active_object
+        selected_meshes = [o for o in context.selected_objects if o.type == 'MESH']
+
+        box = layout.box()
+        col = box.column(align=True)
+        if obj:
+            icon = 'MESH_DATA' if obj.type == 'MESH' else 'ARMATURE_DATA' if obj.type == 'ARMATURE' else 'OBJECT_DATA'
+            row = col.row(align=True)
+            row.label(text=f"{obj.name}", icon=icon)
+            row.label(text=f"[{obj.mode}]")
+        else:
+            col.label(text="No Active Object", icon='INFO')
+
+        col.label(text=f"Selected Meshes: {len(selected_meshes)}", icon='RESTRICT_SELECT_OFF')
+
+
+class ACONITE_PT_shape_keys(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Aconite'
+    bl_parent_id = 'ACONITE_PT_main_panel'
+    bl_label = "Shape Key Cleaner"
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon='SHAPEKEY_DATA')
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.aconite_cleaner
+
+        box = layout.box()
+        box.label(text="Keep Presets (Basis always kept):", icon='FILTER')
+        row = box.row(align=True)
+        row.prop(props, "keep_breast", toggle=True)
+        row.prop(props, "keep_nipple", toggle=True)
+        row.prop(props, "keep_corset", toggle=True)
+
+        col = box.column(align=True)
+        col.prop(props, "extra_keywords", text="Extra")
+
+        obj = context.active_object
+        if obj and obj.type == 'MESH' and obj.data.shape_keys:
+            keywords = get_keep_keywords(props)
+            keep_n, del_n = count_shape_key_preview(obj, keywords)
+            info_row = box.row(align=True)
+            info_row.label(text=f"Keep: {keep_n}", icon='CHECKMARK')
+            info_row.label(text=f"Delete: {del_n}", icon='TRASH')
+
+        row = layout.row()
+        row.scale_y = 1.3
+        row.operator("object.clean_shape_keys", icon='TRASH')
+
+
+class ACONITE_PT_model_cleaner(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Aconite'
+    bl_parent_id = 'ACONITE_PT_main_panel'
+    bl_label = "Model & Bone Cleaner"
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon='BONE_DATA')
+
+    def draw(self, context):
+        layout = self.layout
+        selected_meshes = [o for o in context.selected_objects if o.type == 'MESH']
+        armature = find_armature_from_meshes(selected_meshes)
+
+        box = layout.box()
+        if armature:
+            box.label(text=f"Armature: {armature.name}", icon='ARMATURE_DATA')
+        else:
+            box.label(text="Select mesh(es) with Armature", icon='INFO')
+
+        row = layout.row()
+        row.scale_y = 1.25
+        row.enabled = bool(armature)
+        row.operator("object.clean_unused_bones", icon='BONE_DATA')
+
+
+class ACONITE_PT_finger_weights(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Aconite'
+    bl_parent_id = 'ACONITE_PT_main_panel'
+    bl_label = "Finger Weight Cleaner"
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon='MOD_ARMATURE')
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.aconite_cleaner
+
+        box = layout.box()
+        row = box.row(align=True)
+        row.prop(props, "side_enum", expand=True)
+
+        col = box.column(align=True)
+        col.prop(props, "finger_enum", expand=True)
+
+        obj = context.active_object
+        if obj and obj.type == 'MESH':
+            matches = find_matching_finger_groups(obj, props.finger_enum, props.side_enum)
+            if matches:
+                box.label(text=f"Matched {len(matches)} group(s)", icon='CHECKMARK')
+            else:
+                box.label(text="No matching group found", icon='ERROR')
+
+            if obj.mode != 'EDIT':
+                box.label(text="Switch to Edit Mode & select verts", icon='INFO')
+
+        row = layout.row()
+        row.scale_y = 1.3
+        row.enabled = bool(obj and obj.type == 'MESH' and obj.mode == 'EDIT')
+        row.operator("object.clean_finger_weights", icon='MOD_ARMATURE')
+
+
+class ACONITE_PT_render_alerts(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Aconite'
+    bl_parent_id = 'ACONITE_PT_main_panel'
+    bl_label = "Render Alerts"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon='SOUND')
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.aconite_cleaner
+        row = layout.row(align=True)
+        row.prop(props, "render_notify_enabled", toggle=True, icon='SOUND')
+        row.operator("wm.test_render_sound", text="Test", icon='PLAY')
+
+
+class RENDER_PT_notifier_panel(bpy.types.Panel):
+    bl_label = "Render Notifications"
+    bl_idname = "RENDER_PT_notifier_panel"
+    bl_space_type = 'PROPERTIES'
+    bl_region_type = 'WINDOW'
+    bl_context = "render"
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.aconite_cleaner
+        row = layout.row(align=True)
+        row.prop(props, "render_notify_enabled", toggle=True, icon='SOUND')
+        row.operator("wm.test_render_sound", text="Test Sound", icon='PLAY')
+
+
+# ==========================================
+# 5. Registration
+# ==========================================
+classes = (
+    AconiteCleanerProperties,
+    OBJECT_OT_clean_shape_keys,
+    OBJECT_OT_clean_unused_bones,
+    OBJECT_OT_clean_finger_weights,
+    WM_OT_test_render_sound,
+    ACONITE_PT_main_panel,
+    ACONITE_PT_shape_keys,
+    ACONITE_PT_model_cleaner,
+    ACONITE_PT_finger_weights,
+    ACONITE_PT_render_alerts,
+    RENDER_PT_notifier_panel,
+)
+
+
+def register():
+    for cls in classes:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.aconite_cleaner = bpy.props.PointerProperty(type=AconiteCleanerProperties)
+    if on_render_complete not in bpy.app.handlers.render_complete:
+        bpy.app.handlers.render_complete.append(on_render_complete)
+
+
+def unregister():
+    if on_render_complete in bpy.app.handlers.render_complete:
+        bpy.app.handlers.render_complete.remove(on_render_complete)
+    if hasattr(bpy.types.Scene, "aconite_cleaner"):
+        del bpy.types.Scene.aconite_cleaner
+    for cls in reversed(classes):
+        bpy.utils.unregister_class(cls)

@@ -28,7 +28,21 @@ Clean up shape keys after using **Mesh Data Transfer** from a character body to 
 
 ---
 
-## Installation
+## Installation & Auto-Updates
+
+### Blender 4.2+ (Recommended — Auto-Update via Extensions)
+
+1. In your GitHub repo settings, go to **Settings → Pages** and set **Source** to **GitHub Actions**.
+2. Push to `main` (or push a tag like `v2.0.0`) — the workflow will build the extension `.zip` and publish `index.json` to GitHub Pages.
+3. In Blender, go to **Edit → Preferences → Get Extensions**.
+4. Click **Repositories (`+`) → Add Remote Repository**, paste your Pages index URL:
+   ```
+   https://<your-github-username>.github.io/Aconite-s-Blender-Tools/index.json
+   ```
+5. Enable **Check for Updates on Startup**, then search for **Aconite's Blender Tools** and click **Install**.
+6. Whenever you bump `version` in `blender_manifest.toml` and push, Blender will automatically offer an **Update** button.
+
+### Blender 3.0 – 4.1 (Legacy Single-File Install)
 
 1. Download `aconite_cleaner.py`
 2. In Blender, go to **Edit → Preferences → Add-ons → Install**
@@ -36,7 +50,7 @@ Clean up shape keys after using **Mesh Data Transfer** from a character body to 
 4. Enable the addon by ticking the checkbox next to **"Aconite's Blender Tools"**
 5. Open the N-panel in the 3D Viewport (`N` key) and look for the **Aconite** tab
 
-**Blender version:** 3.0.0 and above
+**Blender version:** 4.2.0+ (Extensions) / 3.0.0+ (legacy `.py`)
 
 ---
 
