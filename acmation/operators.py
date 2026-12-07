@@ -63,6 +63,10 @@ class ACMATION_OT_hud_modal(Operator):
 
     _dragging: bool = False
     _resizing: bool = False
+    _pending_btn_idx: int = -1
+    _btn_dragging: bool = False
+    _btn_shift: bool = False
+    _btn_target_idx: int = -1
     _drag_start_x: int = 0
     _drag_start_y: int = 0
     _orig_panel_x: int = 0
@@ -88,12 +92,18 @@ class ACMATION_OT_hud_modal(Operator):
         if context.mode != "POSE" or not hasattr(context.scene, "acmation"):
             self._dragging = False
             self._resizing = False
+            self._pending_btn_idx = -1
+            self._btn_dragging = False
+            hud.set_drag_state(None)
             return {"PASS_THROUGH"}
 
         settings = context.scene.acmation
         if not settings.is_visible:
             self._dragging = False
             self._resizing = False
+            self._pending_btn_idx = -1
+            self._btn_dragging = False
+            hud.set_drag_state(None)
             return {"PASS_THROUGH"}
 
         if self._dragging:
@@ -116,6 +126,40 @@ class ACMATION_OT_hud_modal(Operator):
                 return {"RUNNING_MODAL"}
             if event.type == "LEFTMOUSE" and event.value == "RELEASE":
                 self._resizing = False
+                return {"RUNNING_MODAL"}
+            return {"RUNNING_MODAL"}
+
+        if self._pending_btn_idx >= 0:
+            region = _find_view3d_window_region(context, event.mouse_x, event.mouse_y)
+            if event.type == "MOUSEMOVE":
+                if not self._btn_dragging:
+                    dist = abs(event.mouse_x - self._drag_start_x) + abs(event.mouse_y - self._drag_start_y)
+                    if dist >= 6:
+                        self._btn_dragging = True
+                if self._btn_dragging and region is not None:
+                    rx = event.mouse_x - region.x
+                    ry = event.mouse_y - region.y
+                    action, payload = hud.hit_test(region, rx, ry)
+                    self._btn_target_idx = payload if (action == "button" and isinstance(payload, int)) else -1
+                    hud.set_drag_state(self._pending_btn_idx, self._btn_target_idx if self._btn_target_idx >= 0 else None)
+                    hud.tag_redraw_view3d()
+                return {"RUNNING_MODAL"}
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                src = self._pending_btn_idx
+                dst = self._btn_target_idx
+                was_dragging = self._btn_dragging
+                shift = self._btn_shift
+                self._pending_btn_idx = -1
+                self._btn_dragging = False
+                self._btn_target_idx = -1
+                hud.set_drag_state(None)
+                if was_dragging:
+                    if dst >= 0 and dst != src:
+                        bpy.ops.acmation.swap_sets(index_a=src, index_b=dst)
+                    else:
+                        hud.tag_redraw_view3d()
+                else:
+                    bpy.ops.acmation.select_set(button_index=src, extend=shift)
                 return {"RUNNING_MODAL"}
             return {"RUNNING_MODAL"}
 
@@ -168,7 +212,12 @@ class ACMATION_OT_hud_modal(Operator):
                 return {"RUNNING_MODAL"}
 
             if action == "button" and isinstance(payload, int):
-                bpy.ops.acmation.select_set(button_index=payload, extend=event.shift)
+                self._pending_btn_idx = payload
+                self._btn_dragging = False
+                self._btn_target_idx = -1
+                self._btn_shift = event.shift
+                self._drag_start_x = event.mouse_x
+                self._drag_start_y = event.mouse_y
                 return {"RUNNING_MODAL"}
 
             if action == "panel_bg":
@@ -376,6 +425,28 @@ class ACMATION_OT_move_set(Operator):
         target = idx - 1 if self.direction == "UP" else idx + 1
         if 0 <= idx < len(folder.buttons) and 0 <= target < len(folder.buttons):
             folder.buttons.move(idx, target)
+            hud.tag_redraw_view3d()
+            return {"FINISHED"}
+        return {"CANCELLED"}
+
+
+class ACMATION_OT_swap_sets(Operator):
+    bl_idname = "acmation.swap_sets"
+    bl_label = "Swap Sets"
+    bl_options = {"UNDO"}
+
+    index_a: IntProperty(default=0, options={"HIDDEN", "SKIP_SAVE"})
+    index_b: IntProperty(default=0, options={"HIDDEN", "SKIP_SAVE"})
+
+    def execute(self, context):
+        folder = get_active_folder(context.scene)
+        n = len(folder.buttons)
+        a, b = self.index_a, self.index_b
+        if 0 <= a < n and 0 <= b < n and a != b:
+            folder.buttons.move(a, b)
+            shifted_b = b - 1 if a < b else b + 1
+            if shifted_b != a:
+                folder.buttons.move(shifted_b, a)
             hud.tag_redraw_view3d()
             return {"FINISHED"}
         return {"CANCELLED"}
@@ -658,6 +729,7 @@ CLASSES = (
     ACMATION_OT_clear_selection,
     ACMATION_OT_update_set_bones,
     ACMATION_OT_move_set,
+    ACMATION_OT_swap_sets,
     ACMATION_OT_delete_set,
     ACMATION_OT_folder_select,
     ACMATION_OT_folder_new,

@@ -10,6 +10,12 @@ _draw_handler = None
 _hit_regions: dict[int, list[tuple[tuple[float, float, float, float], str, object]]] = {}
 _panel_bounds: dict[int, tuple[float, float, float, float]] = {}
 _hover_state: dict[int, tuple[str, object] | None] = {}
+_drag_state: tuple[int, int | None] | None = None
+
+
+def set_drag_state(source_idx: int | None, target_idx: int | None = None) -> None:
+    global _drag_state
+    _drag_state = (source_idx, target_idx) if source_idx is not None else None
 
 # Typographic Minimal Palette (RGBA)
 COL_BG = (0.078, 0.078, 0.090, 0.94)
@@ -256,14 +262,20 @@ def _draw_callback() -> None:
                 btn_bones = set(btn.get_bones())
                 is_active = len(btn_bones) > 0 and btn_bones.issubset(selected_bones)
                 is_hovered = hover == ("button", idx)
+                is_drag_src = _drag_state is not None and _drag_state[0] == idx
+                is_drag_dst = _drag_state is not None and _drag_state[1] == idx and _drag_state[0] != idx
 
-                bg = COL_BTN_ACTIVE if is_active else (COL_BTN_HOVER if is_hovered else COL_BTN_BG)
-                border = COL_BTN_BORDER_ACTIVE if is_active else (COL_TEXT_MUTED if is_hovered else COL_BORDER)
+                bg = COL_BTN_ACTIVE if is_active else (COL_BTN_HOVER if (is_hovered or is_drag_dst) else COL_BTN_BG)
+                border = (
+                    COL_SAVE_HOVER if is_drag_dst
+                    else (COL_TEXT_DIM if is_drag_src
+                          else (COL_BTN_BORDER_ACTIVE if is_active else (COL_TEXT_MUTED if is_hovered else COL_BORDER)))
+                )
 
                 _draw_rect(shader, bx, by, col_w, btn_h, bg)
                 _draw_border(shader, bx, by, col_w, btn_h, border)
 
-                accent = (btn.color[0], btn.color[1], btn.color[2], 1.0)
+                accent = (btn.color[0], btn.color[1], btn.color[2], 0.45 if is_drag_src else 1.0)
                 # Left accent bar (2px)
                 _draw_rect(shader, bx + 1, by + 1, max(2.0, 2.5 * scale), btn_h - 2, accent)
 
@@ -271,7 +283,7 @@ def _draw_callback() -> None:
                 glyph = btn.glyph or "◇"
                 _draw_text(font_id, glyph, bx + int(9 * scale), by + int(9 * scale), txt_size, accent)
                 label = _truncate_text(font_id, btn.name, txt_size, col_w - int(30 * scale))
-                _draw_text(font_id, label, bx + int(24 * scale), by + int(9 * scale), txt_size, COL_TEXT)
+                _draw_text(font_id, label, bx + int(24 * scale), by + int(9 * scale), txt_size, COL_TEXT_DIM if is_drag_src else COL_TEXT)
 
                 hits.append(((bx, by, col_w, btn_h), "button", idx))
 
@@ -302,6 +314,7 @@ def unregister_draw_handler() -> None:
     _hit_regions.clear()
     _panel_bounds.clear()
     _hover_state.clear()
+    _drag_state = None
 
 
 def tag_redraw_view3d() -> None:
