@@ -1,0 +1,20 @@
+schema_version = "1.0.0"
+
+id = "acmation"
+version = "1.0.0"
+name = "Acmation"
+tagline = "Floating Pose Mode selection-set picker with preset folders"
+maintainer = "GPX WORKS"
+type = "add-on"
+
+blender_version_min = "5.0.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+tags = [
+  "Animation",
+  "Rigging",
+  "3D View",
+]

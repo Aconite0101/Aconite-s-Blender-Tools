@@ -28,17 +28,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download Blender 4.2.3 LTS
+      - name: Download Blender 5.0.0
         run: |
-          curl -sL "https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz" -o blender.tar.xz
+          curl -sL "https://download.blender.org/release/Blender5.0/blender-5.0.0-linux-x64.tar.xz" -o blender.tar.xz
           tar -xf blender.tar.xz
-          mv blender-4.2.3-linux-x64 /tmp/blender
+          mv blender-5.0.0-linux-x64 /tmp/blender
           rm blender.tar.xz
 
-      - name: Build Extension & Generate Repository Index
+      - name: Build Extensions & Generate Repository Index
         run: |
           mkdir -p ./dist
           /tmp/blender/blender --command extension build --source-dir . --output-dir ./dist
+          /tmp/blender/blender --command extension build --source-dir ./acmation --output-dir ./dist
           /tmp/blender/blender --command extension server-generate --repo-dir=./dist
 
       - name: Upload Pages artifact
