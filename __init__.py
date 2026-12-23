@@ -1,13 +1,28 @@
+import importlib
 import os
+import shutil
+import time
+from datetime import datetime
+
 import bpy
 from bpy.app.handlers import persistent
 
 from . import auto_udim
+importlib.reload(auto_udim)  # Apply code changes when the add-on is re-enabled
 
 try:
     import winsound
 except ImportError:
     winsound = None
+
+# Acmation uses the Blender 5.0 pose selection API.
+if bpy.app.version >= (5, 0, 0):
+    from . import acmation
+    importlib.reload(acmation)  # Apply code changes when the add-on is re-enabled
+else:
+    acmation = None
+
+_acmation_registered = False
 
 
 # ==========================================
@@ -69,6 +84,23 @@ def find_armature_from_meshes(meshes):
     return None
 
 
+def group_meshes_by_material(meshes):
+    """Group meshes that use exactly the same materials.
+
+    Return (groups, skipped): groups maps a sorted tuple of material names to its
+    meshes, and skipped lists meshes with no material, which are left alone.
+    """
+    groups = {}
+    skipped = []
+    for obj in meshes:
+        names = sorted({slot.material.name for slot in obj.material_slots if slot.material})
+        if names:
+            groups.setdefault(tuple(names), []).append(obj)
+        else:
+            skipped.append(obj)
+    return groups, skipped
+
+
 def find_matching_finger_groups(obj, finger, side):
     """Return vertex group names matching the selected finger and side."""
     if not obj or obj.type != 'MESH':
@@ -93,6 +125,101 @@ def play_notification_sound():
     else:
         os.startfile(sound_path)
     return True
+
+
+def standalone_acmation_enabled():
+    """Return True if the old separate Acmation add-on is enabled; it would clash with ours."""
+    return any(
+        name.rpartition(".")[2] == "acmation"
+        for name in bpy.context.preferences.addons.keys()
+    )
+
+
+def set_temporarily(saved, owner, **values):
+    """Set attributes on owner, recording the old values in saved for restore_settings()."""
+    for name, value in values.items():
+        saved.append((owner, name, getattr(owner, name)))
+        setattr(owner, name, value)
+
+
+def restore_settings(saved):
+    """Undo set_temporarily() calls, newest first."""
+    while saved:
+        setattr(*saved.pop())
+
+
+def capture_viewport(context, region, filepath, show_overlays, wireframe):
+    """Render the current 3D viewport to a PNG, leaving scene and view settings unchanged."""
+    scene = context.scene
+    render = scene.render
+    settings = render.image_settings
+    space = context.space_data
+    saved = []
+    deselected = []
+    try:
+        # Camera view keeps the scene resolution; a free view matches what is on screen.
+        if space.region_3d.view_perspective != 'CAMERA':
+            set_temporarily(
+                saved, render,
+                resolution_x=region.width, resolution_y=region.height,
+                resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0,
+            )
+        overlay = space.overlay
+        if wireframe:
+            if not show_overlays:
+                # Wires are an overlay, so hide every other overlay instead of all of them.
+                for prop in overlay.bl_rna.properties:
+                    if prop.type == 'BOOLEAN' and prop.identifier.startswith("show_") and not prop.is_readonly:
+                        set_temporarily(saved, overlay, **{prop.identifier: False})
+                # Selected objects would get orange wires.
+                for obj in context.selected_objects:
+                    obj.select_set(False)
+                    deselected.append(obj)
+            set_temporarily(
+                saved, overlay,
+                show_overlays=True, show_wireframes=True, wireframe_threshold=1.0, wireframe_opacity=1.0,
+            )
+        elif not show_overlays:
+            set_temporarily(saved, overlay, show_overlays=False)
+
+        # Recorded first so they are restored last: changing the format can reset them.
+        set_temporarily(saved, settings, color_depth=settings.color_depth)
+        set_temporarily(saved, settings, color_mode=settings.color_mode)
+        set_temporarily(saved, settings, file_format=settings.file_format)
+        if hasattr(settings, "media_type"):  # Blender 5.0+
+            set_temporarily(saved, settings, media_type='IMAGE')
+        settings.file_format = 'PNG'
+        settings.color_mode = 'RGBA' if render.film_transparent else 'RGB'
+        settings.color_depth = '8'
+
+        with context.temp_override(region=region):
+            bpy.ops.render.opengl(view_context=True)
+        bpy.data.images["Render Result"].save_render(filepath, scene=scene)
+    finally:
+        restore_settings(saved)
+        for obj in deselected:
+            obj.select_set(True)
+
+
+def copy_image_to_clipboard(context, filepath):
+    """Copy an image file to the system clipboard. Return True on success."""
+    image = bpy.data.images.load(filepath)
+    try:
+        # Another program can hold the clipboard for a moment, so retry briefly.
+        for attempt in range(10):
+            if attempt:
+                time.sleep(0.05)
+            try:
+                with context.temp_override(edit_image=image):
+                    if 'FINISHED' in bpy.ops.image.clipboard_copy():
+                        return True
+            except RuntimeError:
+                pass
+        return False
+    except AttributeError:  # Blender version without clipboard image support
+        return False
+    finally:
+        bpy.data.images.remove(image)
 
 
 @persistent
@@ -157,6 +284,29 @@ class AconiteCleanerProperties(bpy.types.PropertyGroup):
         name="Sound Alert on Done",
         description="Play a notification sound when rendering finishes",
         default=True,
+    )
+
+    # Quick Screenshot
+    screenshot_overlays: bpy.props.BoolProperty(
+        name="Show Overlays",
+        description="Include the grid, bones, outlines and other overlays in the screenshot",
+        default=False,
+    )
+    screenshot_wireframe: bpy.props.BoolProperty(
+        name="Wireframe",
+        description="Draw the mesh edges over the model, without the grid and icons",
+        default=False,
+    )
+    screenshot_save: bpy.props.BoolProperty(
+        name="Also Save to Folder",
+        description="Save a PNG file as well as copying to the clipboard",
+        default=False,
+    )
+    screenshot_folder: bpy.props.StringProperty(
+        name="Folder",
+        description="Where to save screenshots. Leave empty to use Pictures/Blender Screenshots",
+        subtype='DIR_PATH',
+        default="",
     )
 
 
@@ -255,6 +405,51 @@ class OBJECT_OT_clean_unused_bones(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class OBJECT_OT_join_by_material(bpy.types.Operator):
+    bl_idname = "object.aconite_join_by_material"
+    bl_label = "Join Meshes by Material"
+    bl_description = "Join the selected meshes that use the same materials, one object per material"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        meshes = [o for o in context.selected_editable_objects if o.type == 'MESH']
+        groups, skipped = group_meshes_by_material(meshes)
+        groups = {key: objs for key, objs in groups.items() if len(objs) > 1}
+        if not groups:
+            self.report({'WARNING'}, "No selected meshes share the same materials.")
+            return {'CANCELLED'}
+
+        if context.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+
+        active = context.active_object
+        results = []
+        joined = 0
+        for objs in groups.values():
+            # Keep the active object's name if it is in this group.
+            target = active if active in objs else min(objs, key=lambda o: o.name)
+            with context.temp_override(
+                active_object=target, object=target,
+                selected_objects=objs, selected_editable_objects=objs,
+            ):
+                bpy.ops.object.join()
+            results.append(target)
+            joined += len(objs)
+
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        for obj in results:
+            obj.select_set(True)
+        if active not in results:
+            context.view_layer.objects.active = results[0]
+
+        message = f"Joined {joined} meshes into {len(results)} object(s)."
+        if skipped:
+            message += f" Skipped {len(skipped)} without a material."
+        self.report({'INFO'}, message)
+        return {'FINISHED'}
+
+
 class OBJECT_OT_clean_finger_weights(bpy.types.Operator):
     bl_idname = "object.clean_finger_weights"
     bl_label = "Keep This Finger Only"
@@ -305,6 +500,51 @@ class OBJECT_OT_clean_finger_weights(bpy.types.Operator):
             {'INFO'},
             f"Cleaned {cleaned_count} other-finger weight(s). Kept: {keep_names_str}",
         )
+        return {'FINISHED'}
+
+
+class VIEW3D_OT_quick_screenshot(bpy.types.Operator):
+    bl_idname = "view3d.aconite_quick_screenshot"
+    bl_label = "Quick Screenshot"
+    bl_description = "Copy an image of the current 3D viewport to the clipboard, no camera needed"
+
+    @classmethod
+    def poll(cls, context):
+        return context.area is not None and context.area.type == 'VIEW_3D'
+
+    def execute(self, context):
+        props = context.scene.aconite_cleaner
+        region = context.region
+        if region is None or region.type != 'WINDOW':
+            region = next(r for r in context.area.regions if r.type == 'WINDOW')
+
+        filename = datetime.now().strftime("Screenshot_%Y-%m-%d_%H-%M-%S-%f.png")
+        temp_path = os.path.join(bpy.app.tempdir, filename)
+        try:
+            capture_viewport(
+                context, region, temp_path, props.screenshot_overlays, props.screenshot_wireframe)
+            copied = copy_image_to_clipboard(context, temp_path)
+
+            # If the clipboard is unavailable, save the file so the shot is not lost.
+            saved_path = None
+            if props.screenshot_save or not copied:
+                folder = bpy.path.abspath(props.screenshot_folder) or os.path.join(
+                    os.path.expanduser("~"), "Pictures", "Blender Screenshots")
+                os.makedirs(folder, exist_ok=True)
+                saved_path = shutil.copy(temp_path, os.path.join(folder, filename))
+        except (OSError, RuntimeError) as ex:
+            self.report({'ERROR'}, f"Screenshot failed: {ex}")
+            return {'CANCELLED'}
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+        if not copied:
+            self.report({'WARNING'}, f"Clipboard unavailable. Saved to {saved_path}")
+        elif saved_path:
+            self.report({'INFO'}, f"Copied to clipboard and saved to {saved_path}")
+        else:
+            self.report({'INFO'}, "Screenshot copied to clipboard.")
         return {'FINISHED'}
 
 
@@ -411,6 +651,19 @@ class ACONITE_PT_model_cleaner(bpy.types.Panel):
         row.enabled = bool(armature)
         row.operator("object.clean_unused_bones", icon='BONE_DATA')
 
+        groups, _skipped = group_meshes_by_material(selected_meshes)
+        to_join = [objs for objs in groups.values() if len(objs) > 1]
+        box = layout.box()
+        if to_join:
+            count = sum(len(objs) for objs in to_join)
+            box.label(text=f"{count} meshes -> {len(to_join)} object(s)", icon='MATERIAL')
+        else:
+            box.label(text="Select meshes sharing a material", icon='INFO')
+        row = layout.row()
+        row.scale_y = 1.25
+        row.enabled = bool(to_join)
+        row.operator("object.aconite_join_by_material", icon='AUTOMERGE_ON')
+
 
 class ACONITE_PT_finger_weights(bpy.types.Panel):
     bl_space_type = 'VIEW_3D'
@@ -448,6 +701,56 @@ class ACONITE_PT_finger_weights(bpy.types.Panel):
         row.scale_y = 1.3
         row.enabled = bool(obj and obj.type == 'MESH' and obj.mode == 'EDIT')
         row.operator("object.clean_finger_weights", icon='MOD_ARMATURE')
+
+
+class ACONITE_PT_quick_screenshot(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Aconite'
+    bl_parent_id = 'ACONITE_PT_main_panel'
+    bl_label = "Quick Screenshot"
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon='RESTRICT_RENDER_OFF')
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.aconite_cleaner
+
+        row = layout.row()
+        row.scale_y = 1.3
+        row.operator("view3d.aconite_quick_screenshot", text="Copy Viewport to Clipboard", icon='COPYDOWN')
+
+        col = layout.column()
+        col.prop(props, "screenshot_wireframe")
+        col.prop(props, "screenshot_overlays")
+        col.prop(props, "screenshot_save")
+        if props.screenshot_save:
+            col.prop(props, "screenshot_folder", text="")
+
+
+class ACONITE_PT_acmation(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'Aconite'
+    bl_parent_id = 'ACONITE_PT_main_panel'
+    bl_label = "Acmation"
+
+    @classmethod
+    def poll(cls, context):
+        return acmation is not None
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon='POSE_HLT')
+
+    def draw(self, context):
+        col = self.layout.column(align=True)
+        if not _acmation_registered:
+            col.label(text="Old Acmation add-on is enabled", icon='ERROR')
+            col.label(text="Disable it, then restart Blender")
+            return
+        col.operator("acmation.toggle_hud", text="Show / Hide Picker", icon='HIDE_OFF')
+        col.operator("acmation.open_picker_window", icon='WINDOW')
 
 
 class ACONITE_PT_render_alerts(bpy.types.Panel):
@@ -491,27 +794,39 @@ classes = (
     AconiteCleanerProperties,
     OBJECT_OT_clean_shape_keys,
     OBJECT_OT_clean_unused_bones,
+    OBJECT_OT_join_by_material,
     OBJECT_OT_clean_finger_weights,
+    VIEW3D_OT_quick_screenshot,
     WM_OT_test_render_sound,
     ACONITE_PT_main_panel,
     ACONITE_PT_shape_keys,
     ACONITE_PT_model_cleaner,
     ACONITE_PT_finger_weights,
+    ACONITE_PT_quick_screenshot,
+    ACONITE_PT_acmation,
     ACONITE_PT_render_alerts,
     RENDER_PT_notifier_panel,
 )
 
 
 def register():
+    global _acmation_registered
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.aconite_cleaner = bpy.props.PointerProperty(type=AconiteCleanerProperties)
     if on_render_complete not in bpy.app.handlers.render_complete:
         bpy.app.handlers.render_complete.append(on_render_complete)
     auto_udim.register()
+    if acmation is not None and not standalone_acmation_enabled():
+        acmation.register()
+        _acmation_registered = True
 
 
 def unregister():
+    global _acmation_registered
+    if _acmation_registered:
+        acmation.unregister()
+        _acmation_registered = False
     auto_udim.unregister()
     if on_render_complete in bpy.app.handlers.render_complete:
         bpy.app.handlers.render_complete.remove(on_render_complete)

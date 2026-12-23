@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "aconite_blender_tools"
-version = "2.1.0"
+version = "2.2.0"
 name = "Aconite's Blender Tools"
-tagline = "Mesh cleanup, Auto UDIM placement & render alerts"
+tagline = "Rig cleanup, Auto UDIM, pose picker, screenshot & alerts"
 maintainer = "Aconite0101"
 type = "add-on"
 
@@ -11,12 +11,15 @@ blender_version_min = "4.2.0"
 
 license = [
   "SPDX:MIT",
+  "SPDX:GPL-3.0-or-later",
 ]
 
 tags = [
   "Rigging",
   "Mesh",
   "UV",
+  "Animation",
+  "3D View",
 ]
 
 [build]
@@ -27,6 +30,5 @@ paths_exclude_pattern = [
   "dist/",
   "docs/",
   "tests/",
-  "acmation/",
   "aconite_cleaner.py",
 ]
