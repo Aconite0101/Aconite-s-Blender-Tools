@@ -20,6 +20,12 @@ Clean up shape keys after using **Mesh Data Transfer** from a character body to 
 - In Edit Mode with vertices selected, removes all other finger weights from those verts
 - Auto-scans to confirm the target vertex group exists before making any changes
 
+### Auto UDIM (UV Editor)
+- Mark UV islands with a UDIM tile (`1001`, `1002`, ...) and an image size (`8K`, `4K`, `2K`, `1K`)
+- **Auto Place in Tiles** packs every marked island into its tile, keeping your proportions and any stacked islands
+- **Create UDIM Image** makes one tiled image with each tile at its own size
+- Blender 4.2+ only
+
 ### Render Alerts
 - Plays a notification sound when rendering completes
 - Accessible from both **Aconite → Render Alerts** and **Properties → Render → Render Notifications**
@@ -74,6 +80,16 @@ Useful when painting weights on gloves or sleeve cuffs that only need one finger
 2. Under **Finger Weight Cleaner**, choose the finger and side
 3. Click **Keep This Finger Only**
 
+### Placing UV islands in UDIM tiles
+
+1. Unwrap your mesh, stay in **Edit Mode**, and open the **Aconite** tab in the UV Editor's N-panel
+2. Select one or more islands, choose **Tile** and **Size**, then click **Mark Selected Islands**
+3. Repeat for the other islands. Selecting any part of an island marks all of it
+4. Click **Auto Place in Tiles**. Unmarked islands stay where they are
+5. Optional: click **Create UDIM Image**, or export to Substance Painter with UV Tiles turned on
+
+All islands in a tile share its size. Marking a tile with a new size changes the whole tile. If the island counts look old after you change seams or UVs, click the refresh button.
+
 ---
 
 ## Panels
@@ -83,6 +99,7 @@ Useful when painting weights on gloves or sleeve cuffs that only need one finger
 | Shape Key Cleaner | Aconite → Shape Key Cleaner |
 | Model & Bone Cleaner | Aconite → Model & Bone Cleaner |
 | Finger Weight Cleaner | Aconite → Finger Weight Cleaner |
+| Auto UDIM | UV Editor → Aconite → Auto UDIM |
 | Render Alerts | Aconite → Render Alerts / Properties → Render |
 
 ---

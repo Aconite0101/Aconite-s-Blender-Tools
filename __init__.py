@@ -2,6 +2,8 @@ import os
 import bpy
 from bpy.app.handlers import persistent
 
+from . import auto_udim
+
 try:
     import winsound
 except ImportError:
@@ -506,9 +508,11 @@ def register():
     bpy.types.Scene.aconite_cleaner = bpy.props.PointerProperty(type=AconiteCleanerProperties)
     if on_render_complete not in bpy.app.handlers.render_complete:
         bpy.app.handlers.render_complete.append(on_render_complete)
+    auto_udim.register()
 
 
 def unregister():
+    auto_udim.unregister()
     if on_render_complete in bpy.app.handlers.render_complete:
         bpy.app.handlers.render_complete.remove(on_render_complete)
     if hasattr(bpy.types.Scene, "aconite_cleaner"):
