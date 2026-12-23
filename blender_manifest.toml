@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "aconite_blender_tools"
-version = "2.0.0"
+version = "2.1.0"
 name = "Aconite's Blender Tools"
-tagline = "Shape key, unused bone, finger weight cleanup & render alerts"
+tagline = "Rig cleanup, pose picker, viewport screenshot & alerts"
 maintainer = "Aconite0101"
 type = "add-on"
 
@@ -11,11 +11,14 @@ blender_version_min = "4.2.0"
 
 license = [
   "SPDX:MIT",
+  "SPDX:GPL-3.0-or-later",
 ]
 
 tags = [
   "Rigging",
   "Mesh",
+  "Animation",
+  "3D View",
 ]
 
 [build]
@@ -24,6 +27,5 @@ paths_exclude_pattern = [
   ".git/",
   ".github/",
   "dist/",
-  "acmation/",
   "aconite_cleaner.py",
 ]

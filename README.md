@@ -14,11 +14,24 @@ Clean up shape keys after using **Mesh Data Transfer** from a character body to 
 
 ### Model Cleaner
 - **Clean Unused Bones** — removes zero-weight bones from the armature while safely keeping Breast bones and all parent chains intact
+- **Join Meshes by Material** — select many meshes; each set of meshes using the same materials becomes one object. Meshes with no material are left alone
 
 ### Finger Weight Cleaner
 - Select which finger and side (Left / Right) you want to keep
 - In Edit Mode with vertices selected, removes all other finger weights from those verts
 - Auto-scans to confirm the target vertex group exists before making any changes
+
+### Quick Screenshot
+- Copies the current 3D viewport to the clipboard in one click — no camera or render setup needed
+- **Wireframe** option draws clean mesh edges over the model, without the grid and icons
+- Optionally include overlays, or also save a PNG to a folder (default: `Pictures/Blender Screenshots`)
+- Looking through a camera uses the scene's render resolution; otherwise the image matches the viewport size
+- Right-click the button → **Assign Shortcut** to give it a hotkey
+
+### Acmation (Blender 5.0+, extension only)
+- Floating Pose Mode picker: save bone selections as buttons, grouped by folder and character
+- Open it from **Aconite → Acmation** or the **Pose** menu
+- Replaces the separate Acmation add-on. Disable the old one and restart Blender; your saved sets are copied over automatically
 
 ### Render Alerts
 - Plays a notification sound when rendering completes
@@ -83,6 +96,8 @@ Useful when painting weights on gloves or sleeve cuffs that only need one finger
 | Shape Key Cleaner | Aconite → Shape Key Cleaner |
 | Model & Bone Cleaner | Aconite → Model & Bone Cleaner |
 | Finger Weight Cleaner | Aconite → Finger Weight Cleaner |
+| Quick Screenshot | Aconite → Quick Screenshot |
+| Acmation | Aconite → Acmation |
 | Render Alerts | Aconite → Render Alerts / Properties → Render |
 
 ---

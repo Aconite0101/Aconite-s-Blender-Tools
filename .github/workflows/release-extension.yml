@@ -39,7 +39,6 @@ jobs:
         run: |
           mkdir -p ./dist
           /tmp/blender/blender --command extension build --source-dir . --output-dir ./dist
-          /tmp/blender/blender --command extension build --source-dir ./acmation --output-dir ./dist
           /tmp/blender/blender --command extension server-generate --repo-dir=./dist
 
       - name: Upload Pages artifact
