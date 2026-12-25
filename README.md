@@ -16,10 +16,17 @@ Clean up shape keys after using **Mesh Data Transfer** from a character body to 
 - **Clean Unused Bones** — removes zero-weight bones from the armature while safely keeping Breast bones and all parent chains intact
 - **Join Meshes by Material** — select many meshes; each set of meshes using the same materials becomes one object. Meshes with no material are left alone
 
-### Finger Weight Cleaner
+### Weight Cleaner
+**By Finger**
 - Select which finger and side (Left / Right) you want to keep
 - In Edit Mode with vertices selected, removes all other finger weights from those verts
 - Auto-scans to confirm the target vertex group exists before making any changes
+
+**By Name**
+- Type part of a vertex group name (like `FrontHair`, or several: `FrontHair, BackHair`) to remove the weights of every matching group at once
+- Edit Mode cleans the selected vertices; Object Mode cleans all vertices of every selected mesh
+- Shows the matching groups before you click. Locked groups are skipped, and the groups themselves are never deleted
+- **Normalize After** scales the remaining bone weights back to a total of 1.0
 
 ### Auto UDIM (UV Editor)
 - Mark UV islands with a UDIM tile (`1001`, `1002`, ...) and an image size (`8K`, `4K`, `2K`, `1K`)
@@ -90,8 +97,15 @@ This is the main use case the addon was built for. When you transfer shape keys 
 Useful when painting weights on gloves or sleeve cuffs that only need one finger's influence.
 
 1. In **Edit Mode**, select the vertices you want to clean
-2. Under **Finger Weight Cleaner**, choose the finger and side
+2. Under **Weight Cleaner → By Finger**, choose the finger and side
 3. Click **Keep This Finger Only**
+
+### Removing weights by group name
+
+1. Select one or more meshes, or select vertices in **Edit Mode**
+2. Under **Weight Cleaner → By Name**, type part of the group name and check the list of matches
+3. Lock any vertex group you want to protect
+4. Click the **Remove from ...** button
 
 ### Placing UV islands in UDIM tiles
 
@@ -111,7 +125,7 @@ All islands in a tile share its size. Marking a tile with a new size changes the
 |---|---|
 | Shape Key Cleaner | Aconite → Shape Key Cleaner |
 | Model & Bone Cleaner | Aconite → Model & Bone Cleaner |
-| Finger Weight Cleaner | Aconite → Finger Weight Cleaner |
+| Weight Cleaner | Aconite → Weight Cleaner |
 | Auto UDIM | UV Editor → Aconite → Auto UDIM |
 | Quick Screenshot | Aconite → Quick Screenshot |
 | Acmation | Aconite → Acmation |

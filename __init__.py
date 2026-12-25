@@ -33,6 +33,7 @@ SIDE_INDICATORS = {
     ".L": (".l", "_l", "l_", "left", "-l"),
     ".R": (".r", "_r", "r_", "right", "-r"),
 }
+MAX_PREVIEW_NAMES = 8
 
 
 def get_keep_keywords(props):
@@ -113,6 +114,83 @@ def find_matching_finger_groups(obj, finger, side):
         if finger_lower in vg_lower and any(ind in vg_lower for ind in indicators):
             matches.append(vg.name)
     return matches
+
+
+def get_weight_clean_meshes(context):
+    """Return the mesh objects to clean, one per mesh data block."""
+    if context.mode == 'EDIT_MESH':
+        candidates = context.objects_in_mode
+    else:
+        candidates = context.selected_objects
+    meshes = {}
+    for obj in candidates:
+        if obj.type == 'MESH' and obj.library is None and obj.data.library is None:
+            meshes.setdefault(obj.data, obj)
+    return list(meshes.values())
+
+
+def find_groups_by_name(obj, search):
+    """Return (unlocked, locked) vertex groups whose name contains any comma-separated term."""
+    terms = [term.strip().lower() for term in search.split(",") if term.strip()]
+    unlocked = []
+    locked = []
+    for vg in obj.vertex_groups:
+        name = vg.name.lower()
+        if any(term in name for term in terms):
+            (locked if vg.lock_weight else unlocked).append(vg)
+    return unlocked, locked
+
+
+def get_deform_group_indices(obj):
+    """Return the indices of vertex groups that belong to deforming bones."""
+    armatures = [mod.object for mod in obj.modifiers if mod.type == 'ARMATURE' and mod.object]
+    if obj.parent and obj.parent.type == 'ARMATURE':
+        armatures.append(obj.parent)
+    bones = {bone.name for arm in armatures for bone in arm.data.bones if bone.use_deform}
+    return {vg.index for vg in obj.vertex_groups if vg.name in bones}
+
+
+def normalize_vertex(vert, deform, locked):
+    """Scale a vertex's unlocked bone weights so all its bone weights total 1.0."""
+    unlocked = [g for g in vert.groups if g.group in deform and g.group not in locked]
+    total = sum(g.weight for g in unlocked)
+    if total <= 0:
+        return
+    locked_total = sum(g.weight for g in vert.groups if g.group in deform and g.group in locked)
+    scale = max(0.0, 1.0 - locked_total) / total
+    for g in unlocked:
+        g.weight *= scale
+
+
+def clean_weights_by_name(obj, search, selected_only, normalize):
+    """Remove matching weights from a mesh that is not in Edit Mode.
+
+    Return (cleaned vertex count, how many of those have no weight left).
+    """
+    targets, _locked = find_groups_by_name(obj, search)
+    target_indices = {vg.index for vg in targets}
+    cleaned = [
+        v for v in obj.data.vertices
+        if (v.select or not selected_only) and any(g.group in target_indices for g in v.groups)
+    ]
+    if not cleaned:
+        return 0, 0
+
+    vert_indices = [v.index for v in cleaned]
+    for vg in targets:
+        vg.remove(vert_indices)
+
+    deform = get_deform_group_indices(obj)
+    locked = {vg.index for vg in obj.vertex_groups if vg.lock_weight}
+    empty = 0
+    for v in cleaned:
+        if normalize:
+            normalize_vertex(v, deform, locked)
+        # Without an armature we cannot tell bone groups apart, so count every group.
+        if not any(g.weight > 0 and (not deform or g.group in deform) for g in v.groups):
+            empty += 1
+    obj.data.update()
+    return len(cleaned), empty
 
 
 def play_notification_sound():
@@ -256,7 +334,7 @@ class AconiteCleanerProperties(bpy.types.PropertyGroup):
         default="",
     )
 
-    # Finger Weight Cleaner
+    # Weight Cleaner: By Finger
     finger_enum: bpy.props.EnumProperty(
         name="Finger",
         description="Select the finger whose weights you want to keep",
@@ -277,6 +355,19 @@ class AconiteCleanerProperties(bpy.types.PropertyGroup):
             ('.R', "Right (.R)", "Right side"),
         ],
         default='.L',
+    )
+
+    # Weight Cleaner: By Name
+    weight_search: bpy.props.StringProperty(
+        name="Search",
+        description="Part of a vertex group name (case-insensitive). Separate several names with commas, e.g. FrontHair, BackHair",
+        default="",
+        options={'TEXTEDIT_UPDATE'},
+    )
+    weight_normalize: bpy.props.BoolProperty(
+        name="Normalize After",
+        description="Scale the remaining bone weights on cleaned vertices back to a total of 1.0. Locked groups are not changed",
+        default=True,
     )
 
     # Render Notifier
@@ -503,6 +594,67 @@ class OBJECT_OT_clean_finger_weights(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class OBJECT_OT_clean_weights_by_name(bpy.types.Operator):
+    bl_idname = "object.aconite_clean_weights_by_name"
+    bl_label = "Remove Matching Weights"
+    bl_description = (
+        "Remove weights from every unlocked vertex group matching the search. "
+        "Edit Mode: selected vertices only. Other modes: all vertices of the selected meshes"
+    )
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        props = context.scene.aconite_cleaner
+        search = props.weight_search
+        meshes = get_weight_clean_meshes(context)
+        if not meshes:
+            self.report({'WARNING'}, "No mesh objects selected.")
+            return {'CANCELLED'}
+
+        locked_names = set()
+        targets = []
+        for obj in meshes:
+            unlocked, locked = find_groups_by_name(obj, search)
+            locked_names.update(vg.name for vg in locked)
+            if unlocked:
+                targets.append(obj)
+        if not targets:
+            self.report({'WARNING'}, "No unlocked vertex group matches the search.")
+            return {'CANCELLED'}
+
+        edit_mode = context.mode == 'EDIT_MESH'
+        if edit_mode:
+            bpy.ops.object.mode_set(mode='OBJECT')
+        cleaned = 0
+        empty = 0
+        no_armature = 0
+        try:
+            for obj in targets:
+                obj_cleaned, obj_empty = clean_weights_by_name(
+                    obj, search, edit_mode, props.weight_normalize)
+                cleaned += obj_cleaned
+                empty += obj_empty
+                if obj_cleaned and props.weight_normalize and not get_deform_group_indices(obj):
+                    no_armature += 1
+        finally:
+            if edit_mode:
+                bpy.ops.object.mode_set(mode='EDIT')
+
+        if not cleaned:
+            self.report({'WARNING'}, "No matching weights on these vertices.")
+            return {'CANCELLED'}
+
+        message = f"Cleaned {cleaned} vertices."
+        if locked_names:
+            message += f" Skipped {len(locked_names)} locked group(s)."
+        if no_armature:
+            message += f" Not normalized on {no_armature} mesh(es) without bone groups."
+        if empty:
+            message += f" {empty} vertices have no weight left."
+        self.report({'WARNING'} if empty or no_armature else {'INFO'}, message)
+        return {'FINISHED'}
+
+
 class VIEW3D_OT_quick_screenshot(bpy.types.Operator):
     bl_idname = "view3d.aconite_quick_screenshot"
     bl_label = "Quick Screenshot"
@@ -670,7 +822,7 @@ class ACONITE_PT_finger_weights(bpy.types.Panel):
     bl_region_type = 'UI'
     bl_category = 'Aconite'
     bl_parent_id = 'ACONITE_PT_main_panel'
-    bl_label = "Finger Weight Cleaner"
+    bl_label = "Weight Cleaner"
 
     def draw_header(self, context):
         self.layout.label(text="", icon='MOD_ARMATURE')
@@ -679,6 +831,7 @@ class ACONITE_PT_finger_weights(bpy.types.Panel):
         layout = self.layout
         props = context.scene.aconite_cleaner
 
+        layout.label(text="By Finger", icon='VIEW_PAN')
         box = layout.box()
         row = box.row(align=True)
         row.prop(props, "side_enum", expand=True)
@@ -701,6 +854,52 @@ class ACONITE_PT_finger_weights(bpy.types.Panel):
         row.scale_y = 1.3
         row.enabled = bool(obj and obj.type == 'MESH' and obj.mode == 'EDIT')
         row.operator("object.clean_finger_weights", icon='MOD_ARMATURE')
+
+        self.draw_by_name(context)
+
+    def draw_by_name(self, context):
+        layout = self.layout
+        props = context.scene.aconite_cleaner
+        meshes = get_weight_clean_meshes(context)
+
+        layout.separator()
+        layout.label(text="By Name", icon='VIEWZOOM')
+        box = layout.box()
+        box.prop(props, "weight_search", text="", icon='VIEWZOOM')
+
+        names = set()
+        locked_names = set()
+        for obj in meshes:
+            unlocked, locked = find_groups_by_name(obj, props.weight_search)
+            names.update(vg.name for vg in unlocked)
+            locked_names.update(vg.name for vg in locked)
+
+        if not meshes:
+            box.label(text="Select one or more meshes", icon='INFO')
+        elif not props.weight_search.replace(",", "").strip():
+            box.label(text="Type part of a group name", icon='INFO')
+        elif names:
+            box.label(text=f"Matched {len(names)} group(s)", icon='CHECKMARK')
+            col = box.column(align=True)
+            for name in sorted(names)[:MAX_PREVIEW_NAMES]:
+                col.label(text=name, icon='GROUP_VERTEX')
+            if len(names) > MAX_PREVIEW_NAMES:
+                col.label(text=f"+ {len(names) - MAX_PREVIEW_NAMES} more")
+        elif not locked_names:
+            box.label(text="No matching group found", icon='ERROR')
+        if locked_names:
+            box.label(text=f"Skipping {len(locked_names)} locked group(s)", icon='LOCKED')
+
+        box.prop(props, "weight_normalize")
+
+        if context.mode == 'EDIT_MESH':
+            text = "Remove from Selected Vertices"
+        else:
+            text = f"Remove from {len(meshes)} Mesh(es)"
+        row = layout.row()
+        row.scale_y = 1.3
+        row.enabled = bool(names)
+        row.operator("object.aconite_clean_weights_by_name", text=text, icon='TRASH')
 
 
 class ACONITE_PT_quick_screenshot(bpy.types.Panel):
@@ -796,6 +995,7 @@ classes = (
     OBJECT_OT_clean_unused_bones,
     OBJECT_OT_join_by_material,
     OBJECT_OT_clean_finger_weights,
+    OBJECT_OT_clean_weights_by_name,
     VIEW3D_OT_quick_screenshot,
     WM_OT_test_render_sound,
     ACONITE_PT_main_panel,

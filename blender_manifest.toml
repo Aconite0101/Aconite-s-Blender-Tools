@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "aconite_blender_tools"
-version = "2.2.0"
+version = "2.3.0"
 name = "Aconite's Blender Tools"
 tagline = "Rig cleanup, Auto UDIM, pose picker, screenshot & alerts"
 maintainer = "Aconite0101"
